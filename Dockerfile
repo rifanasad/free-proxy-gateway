@@ -1,18 +1,14 @@
 # Build stage. rustls everywhere, so no OpenSSL in the builder.
-FROM rust:1.83-bookworm AS build
+FROM rust:1-bookworm AS build
 
 WORKDIR /src
 
-# Dependencies first so a source-only edit does not re-download the world.
-COPY Cargo.toml ./
-RUN mkdir -p src \
-    && printf 'fn main() {}\n' > src/main.rs \
-    && cargo build --release \
-    && rm -rf src
-
+# The committed lockfile pins every dependency, so the image builds the same
+# bytes as CI. `--locked` fails the build instead of silently re-resolving.
+COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-# Touch main.rs so cargo does not reuse the stub artifact.
-RUN touch src/main.rs && cargo build --release
+
+RUN cargo build --release --locked
 
 # Runtime stage.
 FROM debian:bookworm-slim
