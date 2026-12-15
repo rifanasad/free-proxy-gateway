@@ -58,7 +58,7 @@ fn ports_must_be_written_explicitly() {
     assert!(parse_token("example.com", "list").is_none());
     assert!(parse_token("not", "list").is_none());
 
-    let ipv6 = parse_token("[2001:db8::1]:8080", "list").expect("spec");
+    let ipv6 = parse_token("[2606:4700:4700::1111]:8080", "list").expect("spec");
     assert_eq!(ipv6.port, 8080);
 }
 
