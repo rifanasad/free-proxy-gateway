@@ -129,10 +129,7 @@ async fn tunnel(
             Err(err) => {
                 state.pool.report_failure(selected.id, &err.to_string());
                 Metrics::inc(&state.metrics.tunnel_errors);
-                failures.push(format!(
-                    "proxy {}: {err}",
-                    selected.spec.redacted_url()
-                ));
+                failures.push(format!("proxy {}: {err}", selected.spec.redacted_url()));
             }
         }
     } else {
