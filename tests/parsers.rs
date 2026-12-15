@@ -48,6 +48,21 @@ not a proxy
 }
 
 #[test]
+fn ports_must_be_written_explicitly() {
+    // `url` normalises a scheme-default port away, so port 80 has to be
+    // recovered from the raw token rather than guessed.
+    let port_80 = parse_token("http://example.com:80", "list").expect("spec");
+    assert_eq!(port_80.port, 80);
+
+    // A bare hostname carries no port and is not a proxy.
+    assert!(parse_token("example.com", "list").is_none());
+    assert!(parse_token("not", "list").is_none());
+
+    let ipv6 = parse_token("[2001:db8::1]:8080", "list").expect("spec");
+    assert_eq!(ipv6.port, 8080);
+}
+
+#[test]
 fn text_and_json_lists_both_parse() {
     let json =
         r#"{"proxies":[{"proxy":"11.22.33.44:8080"},{"address":"socks5://55.66.77.88:1080"}]}"#;

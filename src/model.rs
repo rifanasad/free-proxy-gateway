@@ -39,15 +39,6 @@ impl ProxyScheme {
             Self::Socks5 => "socks5",
         }
     }
-
-    /// Port used when a list entry omits one.
-    pub fn default_port(self) -> u16 {
-        match self {
-            Self::Http => 8080,
-            Self::Https => 443,
-            Self::Socks5 => 1080,
-        }
-    }
 }
 
 impl fmt::Display for ProxyScheme {

@@ -14,6 +14,34 @@ use url::{Host, Url};
 
 use crate::model::{ProxyScheme, ProxySpec};
 
+/// Port written literally in `token`, if any.
+///
+/// Handles `host:port`, `scheme://host:port`, `user:pass@host:port` and
+/// bracketed IPv6 (`[2001:db8::1]:8080`). Returns `None` when the token carries
+/// no numeric port, which is the case for bare hostnames and prose.
+fn explicit_port(token: &str) -> Option<u16> {
+    let authority = match token.find("://") {
+        Some(index) => token.get(index + 3..)?,
+        None => token,
+    };
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = match authority.rfind('@') {
+        Some(index) => authority.get(index + 1..)?,
+        None => authority,
+    };
+    let port = if let Some(rest) = host_port.strip_prefix('[') {
+        let end = rest.find(']')?;
+        rest.get(end + 1..)?.strip_prefix(':')?
+    } else {
+        let index = host_port.rfind(':')?;
+        host_port.get(index + 1..)?
+    };
+    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    port.parse::<u16>().ok().filter(|port| *port != 0)
+}
+
 /// Parse a single list line into a proxy, or `None` when it is noise.
 pub fn parse_line(raw: &str, source: &str) -> Option<ProxySpec> {
     let mut line = raw.trim();
@@ -65,7 +93,14 @@ pub fn parse_token(token: &str, source: &str) -> Option<ProxySpec> {
     if host.is_empty() {
         return None;
     }
-    let port = parsed.port().unwrap_or_else(|| scheme.default_port());
+    // A proxy is `host:port`. The `url` crate drops ports that match the
+    // scheme default (`http://host:80` parses back as `host`), so an elided
+    // port is recovered from the raw token instead of being guessed: prose
+    // lines like `not a proxy` must not turn into a proxy on a default port.
+    let port = match parsed.port() {
+        Some(port) => port,
+        None => explicit_port(token)?,
+    };
     let mut spec = ProxySpec::new(scheme, host, port, source).ok()?;
     if spec.is_private_target() {
         return None;
