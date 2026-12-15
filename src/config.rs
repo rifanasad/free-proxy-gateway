@@ -340,10 +340,7 @@ impl Config {
 }
 
 fn env(key: &str) -> Option<String> {
-    match std::env::var(key) {
-        Ok(value) => Some(value),
-        Err(_) => None,
-    }
+    std::env::var(key).ok()
 }
 
 fn parse_addr(key: &str, value: &str) -> Result<SocketAddr> {

@@ -350,10 +350,11 @@ impl FromStr for ProxyState {
 }
 
 /// Selection policy for the pool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Strategy {
     /// Rotate through eligible entries in insertion order.
+    #[default]
     RoundRobin,
     /// Pick the lowest measured latency.
     LeastLatency,
@@ -361,12 +362,6 @@ pub enum Strategy {
     Random,
     /// Pick deterministically from a caller key, so a key sticks to a proxy.
     Sticky,
-}
-
-impl Default for Strategy {
-    fn default() -> Self {
-        Self::RoundRobin
-    }
 }
 
 impl FromStr for Strategy {

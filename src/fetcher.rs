@@ -183,7 +183,7 @@ impl Fetcher {
         // A free proxy that cannot reach upstream reports it as a gateway
         // status instead of closing the socket, so those count as failures
         // and the retry ladder moves to the next candidate.
-        if matches!(outcome.0, 502 | 503 | 504) {
+        if matches!(outcome.0, 502..=504) {
             return Err(Error::Upstream(format!(
                 "proxy returned HTTP {}",
                 outcome.0
