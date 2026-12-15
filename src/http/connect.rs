@@ -118,7 +118,7 @@ async fn tunnel(
             spec.scheme != ProxyScheme::Https
         });
 
-    let mut last_error: Option<String> = None;
+    let mut failures: Vec<String> = Vec::new();
     if let Some(selected) = selected {
         let started = Instant::now();
         match open_via_proxy(&selected.spec, &authority, timeout).await {
@@ -129,11 +129,14 @@ async fn tunnel(
             Err(err) => {
                 state.pool.report_failure(selected.id, &err.to_string());
                 Metrics::inc(&state.metrics.tunnel_errors);
-                last_error = Some(format!("proxy {}: {err}", selected.spec.redacted_url()));
+                failures.push(format!(
+                    "proxy {}: {err}",
+                    selected.spec.redacted_url()
+                ));
             }
         }
     } else {
-        last_error = Some("no eligible proxy".to_string());
+        failures.push("no eligible proxy".to_string());
     }
 
     if state.cfg.fetch.allow_direct {
@@ -141,21 +144,16 @@ async fn tunnel(
             Ok(mut upstream) => {
                 return splice(&mut client, &mut upstream, &leftover, &authority).await
             }
-            Err(err) => {
-                last_error = Some(format!(
-                    "{}; direct: {err}",
-                    last_error.unwrap_or_else(|| "no proxy".to_string())
-                ));
-            }
+            Err(err) => failures.push(format!("direct: {err}")),
         }
     }
 
-    respond_error(
-        &mut client,
-        502,
-        &last_error.unwrap_or_else(|| "no route to target".to_string()),
-    )
-    .await;
+    let detail = if failures.is_empty() {
+        "no route to target".to_string()
+    } else {
+        failures.join("; ")
+    };
+    respond_error(&mut client, 502, &detail).await;
     Ok(())
 }
 

@@ -12,7 +12,7 @@ use std::str::FromStr;
 use serde_json::Value;
 use url::{Host, Url};
 
-use crate::model::{is_blocked_host, ProxyScheme, ProxySpec};
+use crate::model::{ProxyScheme, ProxySpec};
 
 /// Parse a single list line into a proxy, or `None` when it is noise.
 pub fn parse_line(raw: &str, source: &str) -> Option<ProxySpec> {

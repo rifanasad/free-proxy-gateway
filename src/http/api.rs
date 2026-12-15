@@ -281,10 +281,12 @@ async fn config(State(state): State<AppState>) -> Json<serde_json::Value> {
         .and_then(|value| value.as_object_mut())
     {
         let configured = state.cfg.server.admin_token.is_some();
-        server.insert(
-            "admin_token".to_string(),
-            json!(if configured { "***" } else { null }),
-        );
+        let token_field = if configured {
+            serde_json::Value::from("***")
+        } else {
+            serde_json::Value::Null
+        };
+        server.insert("admin_token".to_string(), token_field);
     }
     Json(json!({ "ok": true, "config": value }))
 }
@@ -456,9 +458,10 @@ fn raw_response(outcome: crate::model::FetchOutcome) -> Response {
     if let Ok(value) = axum::http::HeaderValue::from_str(&outcome.body.len().to_string()) {
         headers.insert(header::CONTENT_LENGTH, value);
     }
-    if let Ok(value) = axum::http::HeaderValue::from_static("free-proxy-gateway") {
-        headers.insert("x-fpg-proxy", value);
-    }
+    headers.insert(
+        "x-fpg-proxy",
+        axum::http::HeaderValue::from_static("free-proxy-gateway"),
+    );
     if let Some(proxy) = outcome.proxy.as_deref() {
         if let Ok(value) = axum::http::HeaderValue::from_str(proxy) {
             headers.insert("x-fpg-upstream-proxy", value);
