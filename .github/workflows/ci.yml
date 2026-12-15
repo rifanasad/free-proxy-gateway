@@ -1,0 +1,238 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: fmt, clippy, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Tests
+        run: cargo test --all-targets --all-features
+
+      - name: Release build
+        run: cargo build --release
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: free-proxy-gateway-linux-amd64
+          path: target/release/free-proxy-gateway
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke:
+    name: smoke test the release binary
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: free-proxy-gateway-linux-amd64
+          path: bin
+
+      - name: Start the gateway
+        env:
+          FPG_BIND: 127.0.0.1:8787
+          FPG_CONNECT_BIND: 127.0.0.1:8788
+          FPG_ADMIN_TOKEN: smoke-token
+          FPG_REFRESH_SECS: "0"
+          FPG_ALLOW_DIRECT: "true"
+          FPG_LOG: info
+        run: |
+          chmod +x bin/free-proxy-gateway
+          ./bin/free-proxy-gateway --check
+          nohup ./bin/free-proxy-gateway > gateway.log 2>&1 &
+          for i in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:8787/healthz > /dev/null; then
+              echo "healthy after ${i} attempts"
+              exit 0
+            fi
+            sleep 0.2
+          done
+          echo "gateway never became healthy"
+          cat gateway.log
+          exit 1
+
+      - name: Health and readiness
+        run: |
+          set -euo pipefail
+          curl -fsS http://127.0.0.1:8787/healthz | tee health.json
+          curl -fsS http://127.0.0.1:8787/readyz | tee ready.json
+          python3 - <<'PY'
+          import json
+          health = json.load(open("health.json"))
+          ready = json.load(open("ready.json"))
+          assert health["ok"] is True, health
+          assert "version" in health, health
+          assert ready["ok"] is True, ready
+          print("health/ready ok")
+          PY
+
+      - name: Metrics exposition
+        run: |
+          set -euo pipefail
+          curl -fsS http://127.0.0.1:8787/metrics | tee metrics.txt
+          grep -q '^# TYPE ' metrics.txt
+          grep -q '^fpg_info{' metrics.txt
+          grep -q '^fpg_http_requests_total' metrics.txt
+          grep -q '^fpg_pool_proxies{state="total"}' metrics.txt
+
+      - name: Pool, config and error shapes
+        run: |
+          set -euo pipefail
+          curl -fsS 'http://127.0.0.1:8787/v1/pool?limit=1' | tee pool.json
+          curl -fsS http://127.0.0.1:8787/v1/config | tee config.json
+          curl -fsS http://127.0.0.1:8787/ | tee index.json
+          python3 - <<'PY'
+          import json
+          pool = json.load(open("pool.json"))
+          config = json.load(open("config.json"))
+          index = json.load(open("index.json"))
+          assert pool["ok"] is True, pool
+          assert pool["proxies"] == [], pool
+          assert config["config"]["server"]["admin_token"] == "***", config
+          assert index["name"] == "free-proxy-gateway", index
+          print("read endpoints ok")
+          PY
+
+          status=$(curl -s -o notfound.json -w '%{http_code}' http://127.0.0.1:8787/nope)
+          test "$status" = "404"
+          python3 -c 'import json;d=json.load(open("notfound.json"));assert d["ok"] is False and d["error"]["kind"]=="not_found",d'
+          echo "404 shape ok"
+
+      - name: Admin authentication
+        run: |
+          set -euo pipefail
+          status=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8787/v1/pool/add \
+            -H 'content-type: application/json' -d '{"proxies":["1.2.3.4:8080"]}')
+          test "$status" = "401"
+          echo "unauthenticated admin call rejected"
+
+          curl -fsS -X POST http://127.0.0.1:8787/v1/pool/add \
+            -H 'content-type: application/json' \
+            -H 'authorization: Bearer smoke-token' \
+            -d '{"proxies":["1.2.3.4:8080","5.6.7.8:1080"]}' | tee add.json
+          python3 -c 'import json;d=json.load(open("add.json"));assert d["merge"]["added"]==2,d'
+
+          curl -fsS 'http://127.0.0.1:8787/v1/pool?limit=10' | tee pool2.json
+          python3 -c 'import json;d=json.load(open("pool2.json"));assert d["returned"]==2,d'
+
+          id=$(python3 -c 'import json;print(json.load(open("pool2.json"))["proxies"][0]["id"])')
+          curl -fsS -X DELETE "http://127.0.0.1:8787/v1/pool/$id" \
+            -H 'x-admin-token: smoke-token' | tee del.json
+          python3 -c 'import json;d=json.load(open("del.json"));assert d["removed"] is True,d'
+
+      - name: SSRF guard
+        run: |
+          set -euo pipefail
+          status=$(curl -s -o blocked.json -w '%{http_code}' -X POST http://127.0.0.1:8787/v1/fetch \
+            -H 'content-type: application/json' -d '{"url":"http://127.0.0.1:8787/healthz"}')
+          test "$status" = "400"
+          python3 -c 'import json;d=json.load(open("blocked.json"));assert d["error"]["kind"]=="blocked_target",d'
+          echo "loopback target refused"
+
+          status=$(curl -s -o bad.json -w '%{http_code}' -X POST http://127.0.0.1:8787/v1/fetch \
+            -H 'content-type: application/json' -d '{"url":"not a url"}')
+          test "$status" = "400"
+          echo "malformed url refused"
+
+      - name: Live fetch through the fallback path
+        continue-on-error: true
+        run: |
+          curl -sS -m 30 -X POST http://127.0.0.1:8787/v1/fetch \
+            -H 'content-type: application/json' \
+            -d '{"url":"https://api.ipify.org?format=json","raw":false}' | tee fetch.json
+          python3 -c 'import json;d=json.load(open("fetch.json"));assert d["ok"] is True,d;print("egress",d["status"],d["proxy"])'
+
+      - name: Gateway log
+        if: always()
+        run: tail -n 200 gateway.log || true
+
+  docker:
+    name: docker image
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t free-proxy-gateway:ci .
+
+      - name: Run image and probe it
+        run: |
+          set -euo pipefail
+          docker run -d --name fpg -p 8787:8787 -e FPG_REFRESH_SECS=0 free-proxy-gateway:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/healthz > /dev/null; then
+              echo "container healthy after ${i} attempts"
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:8787/healthz
+          docker logs fpg
+          docker rm -f fpg
+
+  release:
+    name: publish release binary
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: free-proxy-gateway-linux-amd64
+          path: dist
+
+      - name: Rename for release
+        run: |
+          mkdir -p out
+          cp dist/free-proxy-gateway out/free-proxy-gateway-linux-amd64
+          chmod +x out/free-proxy-gateway-linux-amd64
+          (cd out && sha256sum free-proxy-gateway-linux-amd64 > SHA256SUMS)
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/free-proxy-gateway-linux-amd64
+            out/SHA256SUMS
+          fail_on_unmatched_files: true

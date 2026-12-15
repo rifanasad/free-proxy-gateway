@@ -1,0 +1,74 @@
+# free-proxy-gateway — annotated defaults.
+#
+# Every value below is the built-in default, so this file is documentation as
+# much as configuration. Environment variables (FPG_*) override the file.
+
+[server]
+# JSON API listener. Keep it on loopback unless you put a reverse proxy in
+# front of it.
+bind = "127.0.0.1:8787"
+# HTTP CONNECT forward proxy listener. Set to "off" to disable.
+connect_bind = "127.0.0.1:8788"
+# Bearer token for mutating endpoints. Unset leaves them open, which is only
+# acceptable on loopback.
+# admin_token = "change-me"
+# Hard cap on one API request body, in bytes.
+max_request_bytes = 1048576
+
+[pool]
+# Lists downloaded on every refresh. Plain text or JSON.
+sources = [
+  "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+  "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
+  "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+  "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt",
+]
+# Seconds between background refreshes. 0 disables the loop; use
+# POST /v1/refresh to drive discovery by hand.
+refresh_interval_secs = 900
+# Maximum tracked proxies. Discovery stops adding at this size and the sweep
+# trims back to it.
+max_proxies = 5000
+# Parallel probes during validation.
+validate_concurrency = 64
+# Probes per refresh pass.
+validate_batch = 400
+# Per-probe timeout.
+validate_timeout_ms = 4000
+# A proxy is only trusted after the judge answers 2xx through it.
+judge_url = "http://api.ipify.org"
+# Healthy proxies required before /readyz reports ready.
+min_pool_size = 1
+# Base cooldown after the first failure; doubles per consecutive failure up to
+# 30 minutes.
+cooldown_secs = 120
+# Consecutive failures tolerated before an entry is disabled.
+max_failures = 4
+
+[fetch]
+# Total per-attempt timeout.
+timeout_ms = 15000
+# TCP connect timeout.
+connect_timeout_ms = 5000
+# Retries on top of the first attempt.
+retries = 3
+# Response body cap, enforced while streaming.
+max_body_bytes = 4194304
+# User agent sent upstream.
+user_agent = "free-proxy-gateway/0.1.0"
+# Fall back to a direct connection when every proxy fails. This is the reason a
+# dead pool is not a dead service; turn it off only for strict proxy-only
+# egress.
+allow_direct = true
+# Redirect hops followed upstream. Each hop is re-checked against the SSRF
+# guards.
+max_redirects = 5
+
+[cache]
+# In-memory GET cache in front of the proxies.
+enabled = true
+ttl_secs = 30
+max_entries = 512
+
+# tracing filter directive.
+log = "info"
